@@ -10,6 +10,7 @@ import (
 
 // Logger a basic gin -> zap logger
 func Logger(log *zap.Logger) gin.HandlerFunc {
+	log = log.WithOptions(zap.WithCaller(false)).Named("http")
 	return func(c *gin.Context) {
 		start := time.Now()
 		c.Next() // runs rest of whatever
@@ -18,8 +19,9 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 		fields := []zap.Field{}
 		fields = append(fields, zap.Duration("took", elapsed))
 		fields = append(fields, zap.Int("status", status))
+		fields = append(fields, zap.String("method", c.Request.Method))
 		fields = append(fields, zap.String("ip", c.ClientIP()))
-		fields = append(fields, zap.String("path", c.FullPath()))
+		fields = append(fields, zap.String("path", c.Request.URL.Path))
 		if len(c.Errors) > 0 {
 			fields = append(fields, zap.Strings("errs", c.Errors.Errors()))
 		}
@@ -37,6 +39,7 @@ func Logger(log *zap.Logger) gin.HandlerFunc {
 
 // Recovery zap recovery
 func Recovery(log *zap.Logger) gin.HandlerFunc {
+	log = log.WithOptions(zap.WithCaller(false)).Named("http")
 	return func(c *gin.Context) {
 		defer func() {
 			if r := recover(); r != nil {

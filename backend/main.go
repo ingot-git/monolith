@@ -1,11 +1,10 @@
 package main
 
 import (
-	"errors"
 	"log"
-	"net/http"
 	"os"
-	"time"
+	"os/exec"
+	"path/filepath"
 
 	"github.com/gin-gonic/gin"
 	"github.com/ingot-git/monolith/backend/internal/util"
@@ -23,27 +22,35 @@ func main() {
 	r := gin.New()
 
 	r.Use(util.Logger(logger), util.Recovery(logger))
-	// example paths
-	r.GET("/", func(c *gin.Context) {
-		c.Status(http.StatusOK)
+
+	g := r.Group("/:user/:repo")
+
+	g.GET("/info/refs", func(c *gin.Context) {
+		user := c.Param("user")
+		repo := c.Param("repo")
+		svc := c.Query("service")
+		if svc != "git-upload-pack" {
+			c.Status(400)
+			return
+		}
+		folder := filepath.Join("/home/jerren/ingot-repos", user, repo)
+		res, err := exec.Command("git", "upload-pack", "--stateless-rpc", "--advertise-refs", folder).Output()
+		if err != nil {
+			c.Status(500)
+			return
+		}
+		var data []byte = []byte("001e# service=git-upload-pack\n0000")
+		data = append(data, res...)
+		c.Data(200, "application/x-git-upload-pack-advertisement", data)
 	})
 
-	r.GET("/path/:name", func(c *gin.Context) {
-		c.Status(http.StatusOK)
-	})
-	r.GET("/slow", func(c *gin.Context) {
-		time.Sleep(2 * time.Second)
-		c.Status(http.StatusOK)
-	})
-
-	r.GET("/error", func(c *gin.Context) {
-		c.Error(errors.New("error"))
-		c.Status(http.StatusInternalServerError)
-	})
-
-	r.GET("/panic", func(c *gin.Context) {
-		panic("panic")
-	})
+	//r.GET("/:user/:repo", func(c *gin.Context) {
+	//	user := c.Param("user")
+	//	repo := c.Param("repo")
+	//	logger.Warn(user)
+	//	logger.Warn(repo)
+	//	c.Status(418)
+	//})
 
 	if err := r.Run(":8080"); err != nil {
 		log.Fatal("server failed", zap.Error(err))
