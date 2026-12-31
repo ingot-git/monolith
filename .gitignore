@@ -1,3 +1,4 @@
 backend/backend
 .idea
 backend/cfg.yml
+backend/data

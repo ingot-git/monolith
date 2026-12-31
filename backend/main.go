@@ -1,58 +1,43 @@
 package main
 
 import (
+	"context"
+	"flag"
 	"log"
 	"os"
-	"os/exec"
-	"path/filepath"
 
-	"github.com/gin-gonic/gin"
-	"github.com/ingot-git/monolith/backend/internal/util"
+	"github.com/ingot-git/monolith/backend/internal/config"
+	"github.com/ingot-git/monolith/backend/internal/server"
+	"github.com/ingot-git/monolith/backend/internal/storage"
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
 )
 
 func main() {
-	cfg := zap.NewDevelopmentConfig()
-	cfg.EncoderConfig.EncodeLevel = zapcore.CapitalColorLevelEncoder
-	logger, err := cfg.Build()
+	cfgPath := flag.String("config", "cfg.yml", "path to config file")
+	flag.Parse()
+
+	logCfg := zap.NewDevelopmentConfig()
+	logCfg.EncoderConfig.EncodeLevel = zapcore.CapitalColorLevelEncoder
+	logger, err := logCfg.Build()
 	if err != nil {
-		os.Exit(1)
+		log.Fatalf("build logger: %v", err)
 	}
-	r := gin.New()
 
-	r.Use(util.Logger(logger), util.Recovery(logger))
+	cfg, err := config.Load(*cfgPath)
+	if err != nil {
+		logger.Fatal("load config", zap.Error(err))
+	}
+	if _, err := os.Stat(cfg.Repos.Root); err != nil {
+		logger.Fatal("repo root", zap.Error(err))
+	}
+	blobs, err := storage.NewBlobs(context.Background(), cfg.Blobs)
+	if err != nil {
+		logger.Fatal("open blob storage", zap.Error(err))
+	}
 
-	g := r.Group("/:user/:repo")
-
-	g.GET("/info/refs", func(c *gin.Context) {
-		user := c.Param("user")
-		repo := c.Param("repo")
-		svc := c.Query("service")
-		if svc != "git-upload-pack" {
-			c.Status(400)
-			return
-		}
-		folder := filepath.Join("/home/jerren/ingot-repos", user, repo)
-		res, err := exec.Command("git", "upload-pack", "--stateless-rpc", "--advertise-refs", folder).Output()
-		if err != nil {
-			c.Status(500)
-			return
-		}
-		var data []byte = []byte("001e# service=git-upload-pack\n0000")
-		data = append(data, res...)
-		c.Data(200, "application/x-git-upload-pack-advertisement", data)
-	})
-
-	//r.GET("/:user/:repo", func(c *gin.Context) {
-	//	user := c.Param("user")
-	//	repo := c.Param("repo")
-	//	logger.Warn(user)
-	//	logger.Warn(repo)
-	//	c.Status(418)
-	//})
-
-	if err := r.Run(":8080"); err != nil {
-		log.Fatal("server failed", zap.Error(err))
+	r := server.New(storage.Repos{Root: cfg.Repos.Root}, blobs, logger)
+	if err := r.Run(cfg.Addr); err != nil {
+		logger.Fatal("server failed", zap.Error(err))
 	}
 }
