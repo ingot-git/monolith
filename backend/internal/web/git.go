@@ -6,12 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 
 	"github.com/gin-gonic/gin"
+	"github.com/ingot-git/monolith/backend/internal/database"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
-func getRepo(c *gin.Context) (string, bool) {
+func getRepo(c *gin.Context, logger *zap.Logger, db *gorm.DB) (string, bool) {
 	home, err := os.UserHomeDir()
 	if err != nil {
 		c.Status(500)
@@ -19,50 +22,22 @@ func getRepo(c *gin.Context) (string, bool) {
 	}
 	user := c.Param("user")
 	repo := c.Param("repo")
-	pathArgs := []string{home, "ingot-repos"}
-	path := filepath.Join(pathArgs...)
-	// [1] checks if directory exists, and if directory is a directory
-	info, err := os.Stat(path)
-	if errors.Is(err, os.ErrNotExist) {
-		c.Status(500)
-		return "", false
-	} else if err != nil {
-		c.Status(500)
-		return "", false
-	} else if !info.IsDir() {
-		c.Status(500)
-		return "", false
-	}
-	// same as [1] but for the user directory
-	pathArgs = append(pathArgs, user)
-	path = filepath.Join(pathArgs...)
-	if errors.Is(err, os.ErrNotExist) {
+	repo = strings.TrimSuffix(repo, ".git")
+	var found database.Repo
+	// if its in the database assume it is in the fs
+	tmp := db.WithContext(c.Request.Context()).Joins("Owner").Where(`lower("Owner".username) = lower(?) AND lower(repos.name) = lower(?)`, user, repo).Take(&found)
+	if errors.Is(tmp.Error, gorm.ErrRecordNotFound) {
 		c.Status(404)
 		return "", false
-	} else if err != nil {
+	} else if tmp.Error != nil {
 		c.Status(500)
-		return "", false
-	} else if !info.IsDir() {
-		c.Status(500)
+		logger.Error("error in querying database", zap.String("user", user), zap.String("repo", repo), zap.Error(tmp.Error))
 		return "", false
 	}
-	//same as [1] but for the repo directory
-	pathArgs = append(pathArgs, repo)
-	path = filepath.Join(pathArgs...)
-	if errors.Is(err, os.ErrNotExist) {
-		c.Status(404)
-		return "", false
-	} else if err != nil {
-		c.Status(500)
-		return "", false
-	} else if !info.IsDir() {
-		c.Status(500)
-		return "", false
-	}
-	return path, true
+	return filepath.Join(home, "ingot-repos", found.ID.String()), true
 }
 
-func Git(g *gin.RouterGroup, logger *zap.Logger) {
+func Git(g *gin.RouterGroup, logger *zap.Logger, db *gorm.DB) {
 	g.GET("/info/refs", func(c *gin.Context) {
 		svc := c.Query("service")
 		svcUp := svc == "git-upload-pack"
@@ -70,7 +45,7 @@ func Git(g *gin.RouterGroup, logger *zap.Logger) {
 			c.Status(400)
 			return
 		}
-		path, ok := getRepo(c)
+		path, ok := getRepo(c, logger, db)
 		if !ok {
 			return
 		}
@@ -107,7 +82,7 @@ func Git(g *gin.RouterGroup, logger *zap.Logger) {
 		}
 		user := c.Param("user")
 		repo := c.Param("repo")
-		path, ok := getRepo(c)
+		path, ok := getRepo(c, logger, db)
 		if !ok {
 			return
 		}
@@ -142,7 +117,7 @@ func Git(g *gin.RouterGroup, logger *zap.Logger) {
 		}
 		user := c.Param("user")
 		repo := c.Param("repo")
-		path, ok := getRepo(c)
+		path, ok := getRepo(c, logger, db)
 		if !ok {
 			return
 		}
